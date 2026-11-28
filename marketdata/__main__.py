@@ -1,4 +1,4 @@
-"""Command line: python -m marketdata download | correlate | show SYMBOL"""
+"""Command line: python -m marketdata download | correlate | show SYMBOL | pairs A B"""
 
 import argparse
 import sys
@@ -39,6 +39,26 @@ def cmd_show(args):
         print(ts, o, h, l, c, v)
 
 
+def cmd_pairs(args):
+    from . import pairs
+    conn = db.connect(args.db)
+    ts, a, b = pairs.align(db.load_closes(conn, args.a, args.interval), db.load_closes(conn, args.b, args.interval))
+    p = pairs.Params(args.lookback, args.entry, args.exit, args.stop, args.cost)
+    if len(ts) <= p.lookback + 10:
+        sys.exit("Not enough overlapping bars. Run `python -m marketdata download` first.")
+    r = pairs.backtest(ts, a, b, p)
+    bench = pairs.buy_and_hold(db.load_closes(conn, config.INDEX, args.interval), r["first_ts"], r["last_ts"])
+    print(f"Pairs backtest: {args.a} vs {args.b} ({r['bars']} hourly bars, cost {p.cost:.2%} per side)")
+    print(f"  total return    {r['total_return']:+.2%}")
+    print(f"  annualized      {r['annualized_return']:+.2%}")
+    print(f"  sharpe ratio    {r['sharpe']:.2f}")
+    print(f"  max drawdown    {r['max_drawdown']:.2%}")
+    print(f"  trades          {r['trades']}  (win rate {r['win_rate']:.0%})")
+    print(f"  time in market  {r['time_in_market']:.0%}")
+    if bench is not None:
+        print(f"  Nifty 50 buy and hold, same period: {bench:+.2%}")
+
+
 def main():
     p = argparse.ArgumentParser(prog="marketdata")
     p.add_argument("--db", default=config.DB_PATH)
@@ -47,6 +67,10 @@ def main():
     d = sub.add_parser("download"); d.add_argument("--range", default=config.RANGE); d.set_defaults(fn=cmd_download)
     sub.add_parser("correlate").set_defaults(fn=cmd_correlate)
     s = sub.add_parser("show"); s.add_argument("symbol"); s.add_argument("-n", type=int, default=10); s.set_defaults(fn=cmd_show)
+    q = sub.add_parser("pairs"); q.add_argument("a"); q.add_argument("b")
+    q.add_argument("--lookback", type=int, default=100); q.add_argument("--entry", type=float, default=1.5)
+    q.add_argument("--exit", type=float, default=0.5); q.add_argument("--stop", type=float, default=4.0)
+    q.add_argument("--cost", type=float, default=0.0005); q.set_defaults(fn=cmd_pairs)
     args = p.parse_args()
     args.fn(args)
 
