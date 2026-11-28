@@ -1,0 +1,49 @@
+name: Update market data
+
+# Runs on GitHub's servers (which have internet). Downloads hourly bars from
+# Yahoo Finance and keeps the SQLite file on a separate `data` branch, so the
+# code history stays small. Note: GitHub only runs scheduled workflows from the
+# default branch, so this file must be merged to main for the schedule to work.
+on:
+  schedule:
+    - cron: "0 11 * * 1-5"   # 11:00 UTC = 16:30 IST, an hour after NSE closes
+  workflow_dispatch:          # lets you press "Run workflow" by hand
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Bring back the existing database (if the data branch exists yet)
+      - name: Restore database
+        run: |
+          mkdir -p data
+          if git ls-remote --exit-code --heads origin data >/dev/null 2>&1; then
+            git fetch --depth=1 origin data
+            git show FETCH_HEAD:marketdata.db > data/marketdata.db || true
+          fi
+
+      - name: Download new bars (re-running is safe, rows are replaced)
+        run: python -m marketdata --db data/marketdata.db download
+
+      - name: Print correlations
+        run: python -m marketdata --db data/marketdata.db correlate
+
+      # Keep ONE commit on the data branch so the binary file doesn't pile up
+      - name: Publish database to the data branch
+        run: |
+          cd data
+          git init -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add marketdata.db
+          git commit -q -m "Update market data $(date -u +%F)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data

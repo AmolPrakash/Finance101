@@ -14,7 +14,7 @@ dev = ["pytest>=7"]
 book = ["numpy>=1.26", "matplotlib>=3.8"]   # used by some chapter cells
 
 [tool.setuptools]
-packages = ["finance101"]
+packages = ["finance101", "marketdata"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
