@@ -52,3 +52,14 @@ def test_buy_and_hold_and_align():
     assert pairs.buy_and_hold({10: 100.0, 20: 110.0, 30: 121.0}, 10, 30) == pytest.approx(0.21)
     ts, a, b = pairs.align({1: 1.0, 2: 2.0}, {2: 5.0, 3: 6.0})
     assert (ts, a, b) == ([2], [2.0], [5.0])
+
+
+def test_trade_log_matches_backtest():
+    ts, a, b = _pair()
+    p = pairs.Params()
+    trades = pairs.trade_log(ts, a, b, p)
+    res = pairs.backtest(ts, a, b, p)
+    assert len(trades) == res["trades"] > 3
+    assert all(t["entry_i"] < (t["exit_i"] or len(ts)) for t in trades)
+    # open trades have |z| beyond the entry line; sides match the sign of z
+    assert all(t["side"] == (1 if t["entry_z"] < 0 else -1) and abs(t["entry_z"]) > p.entry_z for t in trades)

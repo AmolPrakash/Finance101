@@ -29,14 +29,22 @@ def hedge_ratio(log_a: List[float], log_b: List[float]) -> float:
     return statistics.linear_regression(log_b, log_a).slope
 
 
-def zscore_at(log_a: List[float], log_b: List[float]):
-    """(z, beta) for the LAST bar of the window, using only the window's own data."""
+def window_stats(log_a: List[float], log_b: List[float]):
+    """(beta, last spread, mean of spread, std of spread) over one window.
+
+    The mean is a plain (equal-weight) average of the spread over the window.
+    """
     beta = hedge_ratio(log_a, log_b)
     spread = [a - beta * b for a, b in zip(log_a, log_b)]
-    sd = statistics.pstdev(spread)
+    return beta, spread[-1], statistics.fmean(spread), statistics.pstdev(spread)
+
+
+def zscore_at(log_a: List[float], log_b: List[float]):
+    """(z, beta) for the LAST bar of the window, using only the window's own data."""
+    beta, last, mean, sd = window_stats(log_a, log_b)
     if sd == 0:
         return None, beta
-    return (spread[-1] - statistics.fmean(spread)) / sd, beta
+    return (last - mean) / sd, beta
 
 
 def half_life(spread: List[float]) -> Optional[float]:
@@ -81,28 +89,56 @@ def run_signals(ts, close_a, close_b, p: Params):
     return pos, betas, zs
 
 
+def bar_returns(ts, close_a, close_b, p: Params, pos, betas) -> List[float]:
+    """Return earned in each bar from `p.lookback - 1` on. A position set at bar t earns bar t+1.
+
+    Costs are charged on the bar after any change of position.
+    """
+    la = [math.log(x) for x in close_a]
+    lb = [math.log(x) for x in close_b]
+    rets, prev = [], 0
+    for t in range(p.lookback - 1, len(ts) - 1):
+        gross = 1 + abs(betas[t])
+        r = pos[t] * ((la[t + 1] - la[t]) - betas[t] * (lb[t + 1] - lb[t])) / gross
+        rets.append(r - p.cost * abs(pos[t] - prev))
+        prev = pos[t]
+    return rets
+
+
+def trade_log(ts, close_a, close_b, p: Params = Params()) -> List[dict]:
+    """One dict per trade: when and why it opened and closed, and what it earned.
+
+    side +1 = long A / short B (z was below -entry_z); -1 = short A / long B.
+    Indexes are positions in `ts`. pnl is the sum of bar returns, costs included.
+    """
+    pos, betas, zs = run_signals(ts, close_a, close_b, p)
+    rets = bar_returns(ts, close_a, close_b, p, pos, betas)
+    start = p.lookback - 1
+    trades, cur = [], None
+    for t in range(start, len(ts)):
+        prev = pos[t - 1] if t > start else 0
+        if pos[t] == prev:
+            continue
+        if prev != 0:   # close
+            cur.update(exit_i=t, exit_z=zs[t],
+                       reason="stop-loss" if abs(zs[t]) > p.stop_z else "gap closed",
+                       pnl=sum(rets[cur["entry_i"] - start:t - start + 1]))
+            trades.append(cur)
+            cur = None
+        if pos[t] != 0:  # open
+            cur = {"side": pos[t], "entry_i": t, "entry_z": zs[t], "beta": betas[t]}
+    if cur:
+        cur.update(exit_i=None, exit_z=None, reason="still open", pnl=sum(rets[cur["entry_i"] - start:]))
+        trades.append(cur)
+    return trades
+
+
 def backtest(ts, close_a, close_b, p: Params = Params()) -> dict:
     """Run the strategy and report results. A position set at bar t earns bar t+1."""
     pos, betas, zs = run_signals(ts, close_a, close_b, p)
-    la = [math.log(x) for x in close_a]
-    lb = [math.log(x) for x in close_b]
     start = p.lookback - 1
-    rets, trades, episode, prev = [], [], 0.0, 0
-    for t in range(start, len(ts) - 1):
-        gross = 1 + abs(betas[t])
-        r = pos[t] * ((la[t + 1] - la[t]) - betas[t] * (lb[t + 1] - lb[t])) / gross
-        r -= p.cost * abs(pos[t] - prev)       # costs when the position changed at t
-        rets.append(r)
-        if pos[t] != 0:
-            episode += r
-        if pos[t] != prev and prev != 0:
-            trades.append(episode)
-            episode = 0.0
-        if pos[t] != prev and pos[t] != 0 and prev == 0:
-            episode = r
-        prev = pos[t]
-    if prev != 0:
-        trades.append(episode)  # trade still open at the end
+    rets = bar_returns(ts, close_a, close_b, p, pos, betas)
+    trades = [t["pnl"] for t in trade_log(ts, close_a, close_b, p)]
     equity = [1.0]
     for r in rets:
         equity.append(equity[-1] * (1 + r))

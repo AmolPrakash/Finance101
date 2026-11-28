@@ -41,6 +41,27 @@ You are not betting that the market goes up or down. You are betting only on the
 
 These numbers (100, 1.5, 0.5) are common textbook starting points, not tuned values.
 
+## What "the mean" is here, and its time frame
+
+- The mean is **of the spread**, not of each stock. The rules never average TCS or
+  Infosys on their own. They average the *gap between them*.
+- It is a **simple moving average** over a **rolling window of the last 100 hourly
+  bars**, which is about 14 trading days (about 7 bars a day).
+  - **Simple** means every bar in the window has the same weight. An
+    *exponential* average would weight recent bars more. We do not use that.
+  - **Moving / rolling** means the window slides forward one bar at a time, so the
+    mean, the standard deviation and the hedge ratio are all recalculated from
+    scratch at every bar, using only the past 100 bars up to now.
+- Yes, a mean reversion bet always has a time frame. "Back to normal" has to mean
+  normal *over some period*. The **half-life** (`pairs.half_life`) measures how
+  fast a gap closes: the bars it takes to close halfway. For INFY/TCS it was about
+  3 to 25 bars in different windows (half a day to 3.5 days), and about 46 bars
+  over the whole period. The window should be several times longer than the
+  half-life. 100 bars is a common starting point, not a tuned value.
+- The window length changes the results. A shorter window adapts quickly but makes
+  the hedge ratio noisy (it ranged from 0.16 to 1.87 for INFY/TCS). A longer window
+  is steadier but reacts slowly when the relationship changes.
+
 ## Pseudocode
 
 ```text
