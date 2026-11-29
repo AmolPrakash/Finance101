@@ -1,4 +1,4 @@
-"""Command line: python -m marketdata download | correlate | show SYMBOL | pairs A B"""
+"""Command line: python -m marketdata download | correlate | show SYMBOL | pairs A B | trend"""
 
 import argparse
 import sys
@@ -59,6 +59,21 @@ def cmd_pairs(args):
         print(f"  Nifty 50 buy and hold, same period: {bench:+.2%}")
 
 
+def cmd_trend(args):
+    from . import trend
+    p = trend.Params(args.fast, args.slow, args.cost)
+    conn = db.connect(args.db)
+    print(f"SMA {p.fast}/{p.slow} crossover, long only, cost {p.cost:.2%} per side")
+    print(f"{'symbol':<14}{'strategy':>9}{'buy&hold':>9}{'sharpe':>7}{'maxDD':>8}{'trades':>7}")
+    for sym in [config.INDEX, *config.CANDIDATES]:
+        closes = [b[4] for b in db.load_bars(conn, sym, args.interval)]
+        if len(closes) <= p.slow + 10:
+            print(f"{sym:<14} not enough data"); continue
+        r = trend.backtest(closes, p)
+        print(f"{sym:<14}{r['total_return']:>+9.1%}{r['buy_and_hold']:>+9.1%}{r['sharpe']:>7.2f}"
+              f"{r['max_drawdown']:>8.1%}{r['trades']:>7}")
+
+
 def main():
     p = argparse.ArgumentParser(prog="marketdata")
     p.add_argument("--db", default=config.DB_PATH)
@@ -71,6 +86,9 @@ def main():
     q.add_argument("--lookback", type=int, default=100); q.add_argument("--entry", type=float, default=1.5)
     q.add_argument("--exit", type=float, default=0.5); q.add_argument("--stop", type=float, default=4.0)
     q.add_argument("--cost", type=float, default=0.0005); q.set_defaults(fn=cmd_pairs)
+    t = sub.add_parser("trend"); t.add_argument("--fast", type=int, default=20)
+    t.add_argument("--slow", type=int, default=100); t.add_argument("--cost", type=float, default=0.0005)
+    t.set_defaults(fn=cmd_trend)
     args = p.parse_args()
     args.fn(args)
 
